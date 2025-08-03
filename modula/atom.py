@@ -39,6 +39,8 @@ class Linear(Atom):
         self.smooth = True
         self.mass = 1
         self.sensitivity = 1
+        
+        self.name = f"linear_{fanout}_{fanin}"
 
     def forward(self, x, w):
         # x shape is [..., fanin]
@@ -69,7 +71,7 @@ class Embed(Atom):
         self.smooth = True
         self.mass = 1
         self.sensitivity = 1
-
+        self.name = f"embed_{num_embed}_{d_embed}"
     def forward(self, x, w):
         weights = w[0]  # shape [num_embed, d_embed]
         return weights[x]

@@ -10,6 +10,8 @@ class Module:
         self.smooth = None          # is this module smooth?: bool
         self.sensitivity = None     # input Lipschitz estimate: float > 0
         self.mass = None            # proportional contribution of module toward feature learning of any supermodule: float >= 0
+        
+        self.name = None
 
     def __str__(self):
         string = self.__class__.__name__
@@ -70,6 +72,9 @@ class Module:
     def __call__(self, x, w):
         return self.forward(x, w)
 
+    def names(self):
+        return [self.name] if self.name is not None else []
+
 class Atom(Module):
     def __init__(self):
         super().__init__()
@@ -115,6 +120,9 @@ class CompositeModule(Module):
         m0, m1 = self.children
         key, subkey = jax.random.split(key)
         return m0.initialize(key) + m1.initialize(subkey)
+
+    def names(self):
+        return self.children[0].names() + self.children[1].names()
 
     def project(self, w):
         m0, m1 = self.children
@@ -177,6 +185,9 @@ class TupleModule(Module):
         else:
             d_w = [0 * grad_weight for grad_weight in grad_w]
         return d_w
+
+    def names(self):
+        return [m.name for m in self.children]
 
 class Identity(Bond):
     def __init__(self):

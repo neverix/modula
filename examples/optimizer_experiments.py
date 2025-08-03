@@ -9,6 +9,8 @@ from modula.atom import Linear, Embed
 from modula.bond import SplitIntoHeads, MergeHeads, Rope, AttentionQK, CausalMask, Softmax, ApplyAttentionScores, GeLU
 from modula.abstract import Identity
 from functools import partial
+from tqdm import trange
+from modula.flerm import scale_by_flerm
 
 
 def Attention(num_heads, d_embed, d_query, d_value, attention_scale):
@@ -64,7 +66,8 @@ def main(
     val_interval=100,
     val_iters=20,
     project_name="modula-gpt",
-    seed=0
+    seed=0,
+    dualize=True,
 ):
     wandb.init(project=project_name, config=locals())
     
@@ -90,19 +93,40 @@ def main(
     loss_and_grad = jax.jit(jax.value_and_grad(cross_entropy_loss, argnums=1), static_argnums=(0,))
 
     key = jax.random.PRNGKey(seed)
-    w = model.initialize(key)
+    w = tuple(model.initialize(key))
 
     step = 0
-    momentum = [0 * weight for weight in w]
+    momentum = tuple(0 * weight for weight in w)
     lr_schedule = lambda step: lr * (steps - step) / steps
     
     @partial(jax.jit, donate_argnums=(0, 1))
     def update_step(w, momentum, inputs, targets, step):
         loss, grad_w = loss_and_grad(model, w, inputs, targets)
-        momentum = [beta * m + (1 - beta) * g_w for m, g_w in zip(momentum, grad_w)]
-        d_w = model.dualize(momentum)
-        w = [weight - lr_schedule(step) * d_weight for weight, d_weight in zip(w, d_w)]
+        momentum = tuple(beta * m + (1 - beta) * g_w for m, g_w in zip(momentum, grad_w))
+        if dualize:
+            d_w = model.dualize(momentum)
+        else:
+            d_w = momentum
+        w = tuple(weight - lr_schedule(step) * d_weight for weight, d_weight in zip(w, d_w))
         return w, momentum, loss
+    
+    flerm = scale_by_flerm(lr_schedule(0), model, beta=beta)
+    flerm_state = flerm.init(w)
+    
+    @partial(jax.jit, donate_argnums=0)
+    def flerm_update_step(flerm_state, w, inputs, targets):
+        _, grads = loss_and_grad(model, w, inputs, targets)
+        if dualize:
+            grads = tuple(model.dualize(grads))
+        _, flerm_state = flerm.update(grads, flerm_state, w, inputs=inputs)
+        return flerm_state
+    
+    for _, (inputs, targets) in zip(trange(50), train_loader):
+        flerm_state = flerm_update_step(flerm_state, w, inputs, targets)
+    names = model.names()
+    for name, fslr in zip(names, flerm_state.fslr):
+        print(name, float(fslr[0]))
+    exit()
     
     for inputs, targets in train_loader:
         w, momentum, loss = update_step(w, momentum, inputs, targets, step)
