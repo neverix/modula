@@ -187,7 +187,10 @@ class TupleModule(Module):
         return d_w
 
     def names(self):
-        return [m.name for m in self.children]
+        names = []
+        for m in self.children:
+            names += m.names()
+        return names
 
 class Identity(Bond):
     def __init__(self):

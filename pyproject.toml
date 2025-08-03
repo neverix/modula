@@ -17,7 +17,6 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "fire>=0.7.0",
     "jax[tpu]>=0.5.0",
     "optax>=0.2.5",
     "requests>=2.32.4",
