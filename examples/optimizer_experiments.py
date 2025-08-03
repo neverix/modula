@@ -30,7 +30,9 @@ def Attention(num_heads, d_embed, d_query, d_value, attention_scale):
     Q = SplitIntoHeads(num_heads) @ Q
     K = SplitIntoHeads(num_heads) @ K
     V = SplitIntoHeads(num_heads) @ V 
-    W = Linear(d_embed, num_heads * d_value) @ MergeHeads()
+    W = Linear(d_embed, num_heads * d_value)
+    W.name += "_O"
+    W = W @ MergeHeads()
 
     AttentionScores = Softmax(attention_scale) @ CausalMask() @ AttentionQK() @ Rope(d_query) @ (Q, K)
     return W @ (1/3 * ApplyAttentionScores()) @ (V, AttentionScores)
@@ -41,10 +43,10 @@ def GPT(vocab_size, num_heads, d_embed, d_query, d_value, num_blocks, blocks_mas
     embed.tare()
 
     att = Attention(num_heads, d_embed, d_query, d_value, attention_scale)
-    lin_in, lin_out = Linear(d_embed, 4*d_embed), Linear(4*d_embed, d_embed)
-    lin_in.name += "_lin_in"
+    lin_out, lin_in = Linear(d_embed, 4*d_embed), Linear(4*d_embed, d_embed)
     lin_out.name += "_lin_out"
-    mlp = lin_in @ GeLU() @ lin_out
+    lin_in.name += "_lin_in"
+    mlp = lin_out @ GeLU() @ lin_in
 
     if residual_scaling:    
         att_block = (1-1/(2*num_blocks)) * Identity() + 1/(2*num_blocks) * att
@@ -56,7 +58,9 @@ def GPT(vocab_size, num_heads, d_embed, d_query, d_value, num_blocks, blocks_mas
     blocks = (mlp_block @ att_block) ** num_blocks
     blocks.tare(absolute=blocks_mass)
 
-    out = final_scale * Linear(vocab_size, d_embed)
+    unembed = Linear(vocab_size, d_embed)
+    unembed.name += "_unembed"
+    out = final_scale * unembed
     return out @ blocks @ embed
 
 
@@ -90,7 +94,7 @@ parser.add_argument("--val_iters", type=int, default=20)
 parser.add_argument("--project_name", type=str, default="modula-gpt")
 parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--dualize", type=bool, default=False)
-parser.add_argument("--residual_scaling", type=bool, default=False)
+parser.add_argument("--residual_scaling", type=bool, default=True)
 
 if sys.argv[0].endswith("ipykernel_launcher.py"):
     args = parser.parse_args([])
@@ -163,11 +167,12 @@ print("total inbetween flerm:", sum(fslr[0] for fslr in flerm_state.fslr[1:-1]))
 
 #%%
 
-for inputs, targets in train_loader:
+for _, (inputs, targets) in zip(trange(args.steps), train_loader):
     w, momentum, loss = update_step(w, momentum, inputs, targets, step)
 
     if step % args.log_interval == 0:
-        wandb.log({"train_loss": loss, "step": step,
+        if wandb.run is not None:
+            wandb.log({"train_loss": loss, "step": step,
                     "lr": lr_schedule(step)})
         print(f"Step {step}: loss {loss}")
 
@@ -179,7 +184,8 @@ for inputs, targets in train_loader:
             if len(val_losses) >= args.val_iters:
                 break
         avg_val_loss = sum(val_losses) / len(val_losses)
-        wandb.log({"val_loss": avg_val_loss, "step": step})
+        if wandb.run is not None:
+            wandb.log({"val_loss": avg_val_loss, "step": step})
         print(f"--> val loss {avg_val_loss}")
 
     step += 1
@@ -187,3 +193,5 @@ for inputs, targets in train_loader:
         break
 
 wandb.finish()
+
+# %%
